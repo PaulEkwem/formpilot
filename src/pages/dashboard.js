@@ -403,7 +403,9 @@ function generateSlug() {
 
 // ── Generate link ─────────────────────────────────────────────
 function buildLink(config) {
-  const encoded = btoa(unescape(encodeURIComponent(JSON.stringify(config))));
+  // URL-encode the base64 so '+' and '/' survive the query string — URLSearchParams
+  // turns a raw '+' into a space, which corrupts the config (e.g. names with accents).
+  const encoded = encodeURIComponent(btoa(unescape(encodeURIComponent(JSON.stringify(config)))));
   const base = window.location.origin + '/';
   // Route GTBank Sole Prop / Partnership to dedicated form page
   if (config.bank === 'GTBank' &&

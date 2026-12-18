@@ -480,6 +480,16 @@
     const OFFICER_PHONE = config.officerPhone  || '';
     const SESSION_ID    = config.sessionId     || '';
 
+    // Config comes from the URL, so anyone can craft a link. Escape every value
+    // before it goes into innerHTML (raw values stay for the PDF and URL encoding).
+    function escH(v) {
+      return String(v == null ? '' : v).replace(/&/g,'&amp;').replace(/</g,'&lt;')
+        .replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+    }
+    const H_BANK      = escH(BANK);
+    const H_FORM_TYPE = escH(FORM_TYPE);
+    const H_OFFICER   = escH(OFFICER);
+
     // ── Render nav meta ───────────────────────────────────────
     document.getElementById('navBank').textContent     = BANK     || 'FormPilot';
     document.getElementById('navFormType').textContent = FORM_TYPE || 'Form';
@@ -487,8 +497,8 @@
     if (OFFICER || BANK) {
       const banner = document.getElementById('contextBanner');
       const text   = OFFICER
-        ? `<strong>${OFFICER}</strong> from ${BANK} sent you this form to fill. It takes about 5 minutes.`
-        : `You've been sent a <strong>${FORM_TYPE}</strong> form from ${BANK}.`;
+        ? `<strong>${H_OFFICER}</strong> from ${H_BANK} sent you this form to fill. It takes about 5 minutes.`
+        : `You've been sent a <strong>${H_FORM_TYPE}</strong> form from ${H_BANK}.`;
       document.getElementById('contextText').innerHTML = text;
       banner.style.display = 'flex';
     }
@@ -946,7 +956,7 @@
         return `<div class="form-field" id="wrap-${f.id}">
           <label for="${f.id}">${f.label}${optBadge}</label>
           ${f.hint ? `<span class="field-hint">${f.hint}</span>` : ''}
-          <textarea id="${f.id}" rows="3" placeholder="${f.placeholder || ''}">${formData[f.id] || ''}</textarea>
+          <textarea id="${f.id}" rows="3" placeholder="${f.placeholder || ''}">${escH(formData[f.id] || '')}</textarea>
           <span class="field-error" id="err-${f.id}">${f.errorMsg || 'This field is required.'}</span>
         </div>`;
       }
@@ -958,7 +968,7 @@
         <label for="${f.id}">${f.label}${optBadge}</label>
         ${f.hint ? `<span class="field-hint">${f.hint}</span>` : ''}
         <div class="${bvnClass}" style="${isBVN ? 'position:relative' : ''}">
-          <input type="${f.type}" id="${f.id}" placeholder="${f.placeholder || ''}" value="${formData[f.id] || ''}" />
+          <input type="${f.type}" id="${f.id}" placeholder="${f.placeholder || ''}" value="${escH(formData[f.id] || '')}" />
           ${isBVN ? '<span class="bvn-check">✓ Valid</span>' : ''}
         </div>
         <span class="field-error" id="err-${f.id}">${f.errorMsg || 'This field is required.'}</span>
@@ -978,7 +988,7 @@
       document.getElementById('fillWrap').innerHTML = `
         <div class="progress-header">
           <div class="progress-meta">
-            <span>${BANK ? BANK + ' · ' : ''}${step.eyebrow}</span>
+            <span>${H_BANK ? H_BANK + ' · ' : ''}${step.eyebrow}</span>
             <span>${currentStep + 1} / ${TOTAL}</span>
           </div>
           <div class="progress-bar">
@@ -1094,7 +1104,7 @@
             ${s.rows.map(r => `
               <div class="review-row">
                 <span class="review-label">${r.label}</span>
-                <span class="review-value">${r.value}</span>
+                <span class="review-value">${escH(r.value)}</span>
               </div>`).join('')}
           </div>
         </div>`).join('');
@@ -1102,7 +1112,7 @@
       document.getElementById('fillWrap').innerHTML = `
         <div class="progress-header">
           <div class="progress-meta">
-            <span>${BANK ? BANK + ' · ' : ''}Review</span>
+            <span>${H_BANK ? H_BANK + ' · ' : ''}Review</span>
             <span>${TOTAL} / ${TOTAL}</span>
           </div>
           <div class="progress-bar">
@@ -1146,7 +1156,8 @@
       const mail_body    = encodeURIComponent(
         `Hi ${officerDisplay},\n\nI have completed the ${FORM_TYPE || 'bank form'} you sent me via FormPilot.\nPlease find the filled PDF attached to this email.\n\nBest regards,\n${customerName}`
       );
-      const mail_url = OFFICER_EMAIL
+      const validEmail = /^[^\s@<>"'()]+@[^\s@<>"'()]+\.[^\s@<>"'()]+$/.test(OFFICER_EMAIL);
+      const mail_url = validEmail
         ? `mailto:${OFFICER_EMAIL}?subject=${mail_subject}&body=${mail_body}`
         : `mailto:?subject=${mail_subject}&body=${mail_body}`;
 
@@ -1155,19 +1166,19 @@
           <div class="done-icon">🎉</div>
           <h2>Your form is ready!</h2>
           <p>
-            Your ${BANK ? BANK + ' ' : ''}${FORM_TYPE || 'bank form'} has been filled and downloaded to your device.
-            Now let ${officerDisplay} know you're done — attach the PDF to your message.
+            Your ${H_BANK ? H_BANK + ' ' : ''}${H_FORM_TYPE || 'bank form'} has been filled and downloaded to your device.
+            Now let ${escH(officerDisplay)} know you're done — attach the PDF to your message.
           </p>
 
           <div class="notify-card">
-            <h3>Notify ${officerDisplay}</h3>
+            <h3>Notify ${escH(officerDisplay)}</h3>
             <p>Send them a quick message and attach the downloaded PDF so they can process your account.</p>
             <div class="notify-btns">
-              <a href="${wa_url}" target="_blank" class="btn-whatsapp">
+              <a href="${escH(wa_url)}" target="_blank" class="btn-whatsapp">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51a12.8 12.8 0 0 0-.57-.01c-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 0 1-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 0 1-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 0 1 2.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0 0 12.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 0 0 5.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 0 0-3.48-8.413z"/></svg>
                 WhatsApp officer
               </a>
-              <a href="${mail_url}" class="btn-email">📧 Send email</a>
+              <a href="${escH(mail_url)}" class="btn-email">📧 Send email</a>
             </div>
           </div>
 
@@ -1196,6 +1207,17 @@
     }
 
     // ── PDF Generation ────────────────────────────────────────
+    // pdf-lib's standard fonts (Helvetica) only cover WinAnsi. Any other character
+    // (Yoruba/Igbo tone marks like ọ ẹ ṣ ụ, emoji, ₦, smart quotes) throws and the
+    // whole PDF fails. Fold accents to plain letters and drop anything unencodable.
+    function pdfSafe(v) {
+      return String(v == null ? '' : v)
+        .replace(/\u20A6/g, 'N')
+        .replace(/[\u2018\u2019\u201A\u2032]/g, "'").replace(/[\u201C\u201D\u201E\u2033]/g, '"')
+        .normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^\n\x20-\x7E\u00A0-\u00FF\u2013\u2014\u2022\u2026\u20AC]/g, '');
+    }
+
     async function generatePDF() {
       const btn = document.getElementById('nextBtn');
       btn.disabled    = true;
@@ -1237,7 +1259,7 @@
         // ── Header ──
         page.drawRectangle({ x: 0, y: PAGE_H - 72, width: PAGE_W, height: 72, color: BLUE });
         page.drawText('FormPilot', { x: MARGIN, y: PAGE_H - 30, size: 18, font: fontBold, color: WHITE });
-        page.drawText(`${BANK ? BANK + '  ·  ' : ''}${FORM_TYPE || 'Account Opening Form'}`, {
+        page.drawText(pdfSafe(`${BANK ? BANK + '  ·  ' : ''}${FORM_TYPE || 'Account Opening Form'}`), {
           x: MARGIN, y: PAGE_H - 50, size: 11, font: fontReg, color: rgb(0.8, 0.88, 1)
         });
         const dateStr = new Date().toLocaleDateString('en-NG', { day: 'numeric', month: 'long', year: 'numeric' });
@@ -1252,7 +1274,7 @@
           ensureSpace(40);
           y -= 8;
           page.drawRectangle({ x: MARGIN - 6, y: y - 4, width: PAGE_W - (MARGIN * 2) + 12, height: 20, color: BLUE_L });
-          page.drawText(title.toUpperCase(), {
+          page.drawText(pdfSafe(title).toUpperCase(), {
             x: MARGIN, y: y + 3, size: 8, font: fontBold, color: BLUE
           });
           y -= 20;
@@ -1262,8 +1284,8 @@
         function drawRow(label, value) {
           if (!value || value === '' || value === 'undefined') return;
           ensureSpace(22);
-          page.drawText(label, { x: MARGIN, y, size: 9, font: fontReg, color: GREY });
-          page.drawText(String(value), { x: COL2, y, size: 9, font: fontBold, color: DARK });
+          page.drawText(pdfSafe(label), { x: MARGIN, y, size: 9, font: fontReg, color: GREY });
+          page.drawText(pdfSafe(value), { x: COL2, y, size: 9, font: fontBold, color: DARK });
           y -= 20;
           page.drawLine({ start: { x: MARGIN, y }, end: { x: PAGE_W - MARGIN, y }, thickness: 0.4, color: RULE });
           y -= 3;
@@ -1297,7 +1319,7 @@
             { x: MARGIN, y: 30, size: 7, font: fontReg, color: GREY }
           );
           pg.drawText(
-            `🔒 No data was stored on FormPilot servers. This PDF was generated on the customer's device.  Page ${i + 1} of ${totalPages}`,
+            `No data was stored on FormPilot servers. This PDF was generated on the customer's device.  Page ${i + 1} of ${totalPages}`,
             { x: MARGIN, y: 18, size: 7, font: fontReg, color: GREY }
           );
         }
