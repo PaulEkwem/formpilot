@@ -484,6 +484,13 @@ const supa = window.fpSupa;
 const S2_ROLE=_p.get('role')==='s2';
 const S2_SESSION=_p.get('session')||'';
 
+// ── AUTO-SAVE KEYS ──────────────────────────────
+// Saved progress is keyed per link, so two customers filling on the same
+// device (e.g. a branch tablet, or the officer's own Preview) never see each
+// other's data. Links without a session id keep the original global keys.
+const _STORE_ID = S2_ROLE ? (S2_SESSION ? 's2_'+S2_SESSION : '') : CFG_SESSION;
+function storeKey(base){ return _STORE_ID ? base+'_'+_STORE_ID : base; }
+
 // ── EXPIRY CHECK ────────────────────────────────
 // Access-code gate removed — slug is the secret, matching Reference Form
 // behaviour. Expired-link warning kept for clarity.
@@ -1633,7 +1640,7 @@ function retakeSignature(idx){
     const s=SLIDES[idx];
     if(s){
       delete FD[s.id];
-      try{ const sigs=JSON.parse(localStorage.getItem('gtb_sigs')||'{}'); delete sigs[s.id]; localStorage.setItem('gtb_sigs',JSON.stringify(sigs)); }catch(e){}
+      try{ const sigs=JSON.parse(localStorage.getItem(storeKey('gtb_sigs'))||'{}'); delete sigs[s.id]; localStorage.setItem(storeKey('gtb_sigs'),JSON.stringify(sigs)); }catch(e){}
       try{ autoSave(); }catch(e){}
     }
     const preview  = document.getElementById('sig-preview-'+idx);
@@ -3085,27 +3092,46 @@ function autoSave(){
     // Signatures are large — store separately so they don't bloat the main FD object in localStorage
     const sigKeys = Object.keys(FD).filter(k=>k.endsWith('Signature'));
     const sigs = {}; sigKeys.forEach(k=>{sigs[k]=FD[k]; delete FD[k];});
-    localStorage.setItem('gtb_fd',JSON.stringify(FD));
+    localStorage.setItem(storeKey('gtb_fd'),JSON.stringify(FD));
     sigKeys.forEach(k=>FD[k]=sigs[k]); // restore
-    try{ localStorage.setItem('gtb_sigs',JSON.stringify(sigs)); }catch(e2){}
-    localStorage.setItem('gtb_multi',JSON.stringify(Object.fromEntries(Object.entries(MULTI).map(([k,v])=>[k,Array.from(v)]))));
-    localStorage.setItem('gtb_consents',JSON.stringify(CONSENTS));
+    try{ localStorage.setItem(storeKey('gtb_sigs'),JSON.stringify(sigs)); }catch(e2){}
+    localStorage.setItem(storeKey('gtb_multi'),JSON.stringify(Object.fromEntries(Object.entries(MULTI).map(([k,v])=>[k,Array.from(v)]))));
+    localStorage.setItem(storeKey('gtb_consents'),JSON.stringify(CONSENTS));
   }catch(e){}
   // Update live preview if open
   if(_previewOpen) updatePreviewFields();
 }
-function restoreFromStorage(){
+// Customers who started before progress was keyed per link have it under the
+// old global keys. Adopt it once, only when it belongs to this link's customer.
+function migrateLegacyStorage(){
+  if(!_STORE_ID || S2_ROLE) return;
   try{
-    Object.assign(FD,JSON.parse(localStorage.getItem('gtb_fd')||'{}'));
-    Object.assign(FD,JSON.parse(localStorage.getItem('gtb_sigs')||'{}'));
+    if(localStorage.getItem(storeKey('gtb_fd'))) return;
+    const legacy=JSON.parse(localStorage.getItem('gtb_fd')||'null');
+    if(!legacy) return;
+    const norm=x=>String(x||'').trim().toLowerCase().replace(/\s+/g,' ');
+    const legacyName=norm([legacy.s1FirstName,legacy.s1Surname].filter(Boolean).join(' '));
+    if(!legacyName || legacyName!==norm(CFG_CUSTOMER)) return;
+    ['gtb_fd','gtb_sigs','gtb_multi','gtb_consents'].forEach(k=>{
+      const v=localStorage.getItem(k);
+      if(v!==null) localStorage.setItem(storeKey(k),v);
+      localStorage.removeItem(k);
+    });
+  }catch(e){}
+}
+function restoreFromStorage(){
+  migrateLegacyStorage();
+  try{
+    Object.assign(FD,JSON.parse(localStorage.getItem(storeKey('gtb_fd'))||'{}'));
+    Object.assign(FD,JSON.parse(localStorage.getItem(storeKey('gtb_sigs'))||'{}'));
     if(FD.s1Signature&&FD.s1Signature!==_sigImgSrc){ _sigImg=new Image(); _sigImg.src=FD.s1Signature; _sigImgSrc=FD.s1Signature; }
     if(FD.s2Signature){ _sigImg2=new Image(); _sigImg2.src=FD.s2Signature; }
     // Migrate stale ID type values
     if(FD.s1IDType==='National ID (NIN Slip)') FD.s1IDType='National ID (NIN)';
     ['s2','s3'].forEach(p=>{ if(FD[p+'IDType']==='National ID (NIN Slip)') FD[p+'IDType']='National ID (NIN)'; });
-    const m=JSON.parse(localStorage.getItem('gtb_multi')||'{}');
+    const m=JSON.parse(localStorage.getItem(storeKey('gtb_multi'))||'{}');
     Object.entries(m).forEach(([k,v])=>{MULTI[k]=new Set(v);FD[k]=v.join(', ');});
-    Object.assign(CONSENTS,JSON.parse(localStorage.getItem('gtb_consents')||'{}'));
+    Object.assign(CONSENTS,JSON.parse(localStorage.getItem(storeKey('gtb_consents'))||'{}'));
     if(CFG_CUSTOMER&&!FD.s1FirstName&&!FD.s1Surname){
       const p=CFG_CUSTOMER.trim().split(' ');
       FD.s1FirstName=p[0]||''; FD.s1Surname=p.slice(1).join(' ')||'';
@@ -3460,11 +3486,23 @@ function buildStampData(){
 // Word-wrap helper: places characters into rows respecting word boundaries.
 // Returns [{r: rowIndex, c: colIndex, ch: char}, ...]
 // Words are never split across rows unless a single word is longer than a full row.
+// pdf-lib's standard fonts (Helvetica) only cover WinAnsi. Any other character
+// (Yoruba/Igbo tone marks like ọ ẹ ṣ ụ, emoji, ₦, smart quotes) throws and the
+// whole PDF fails. Fold accents to plain letters and drop anything unencodable.
+function pdfSafe(v){
+  return String(v==null?'':v)
+    .replace(/\u20A6/g,'N')
+    .replace(/[\u2018\u2019\u201A\u2032]/g,"'").replace(/[\u201C\u201D\u201E\u2033]/g,'"')
+    .normalize('NFKD').replace(/[\u0300-\u036f]/g,'')
+    .replace(/[^\n\x20-\x7E\u00A0-\u00FF\u2013\u2014\u2022\u2026\u20AC]/g,'');
+}
 function wordWrapChars(val, rows){
   const result=[];
-  const words=val.split(' ');
+  const words=String(val).split(' ');
   let ri=0, ci=0;
   for(let wi=0;wi<words.length;wi++){
+    // Text longer than the available boxes: stop instead of reading past the last row.
+    if(ri>=rows.length) break;
     const word=words[wi];
     if(!word){ ci++; continue; } // multiple spaces: skip a cell
     // If word doesn't fit in remaining cells and we're not at col 0, advance to next row
@@ -3502,7 +3540,6 @@ async function generatePDF(){
     const doc=await PDFDocument.load(pdfBytes);
     const font=await doc.embedFont(PDFLib.StandardFonts.Helvetica);
     const fontBold=await doc.embedFont(PDFLib.StandardFonts.HelveticaBold);
-    const zapf=await doc.embedFont(PDFLib.StandardFonts.ZapfDingbats); // for checkmarks
 
     const pages=doc.getPages();
     // page index map: PDF page number → array index
@@ -3527,7 +3564,7 @@ async function generatePDF(){
             borderColor:BLACK,borderWidth:0.5,color:rgb(1,1,1)});
         }
       }
-      const val=data[f.fd];
+      const val=data[f.fd]==null||data[f.fd]===''?data[f.fd]:pdfSafe(data[f.fd]);
       // Draw TIN overflow arrow when overflow has a value
       if(f.fd==='_bizTINoverflow' && val){
         const tx=242.0, ty=144.54;
@@ -3557,9 +3594,15 @@ async function generatePDF(){
         }
       } else if(f.type==='tick'){
         if(val!==f.match) continue;
-        const fs=Math.max(5,Math.round(f.bw*0.9*10)/10);
-        // ZapfDingbats 0x34 = ✔ heavy check mark
-        pg.drawText('\x34',{x:f.x-f.bw*0.2, y:f.y-f.bh*0.25, size:fs, font:zapf, color:BLACK});
+        // Draw the tick as two vector strokes so it renders in every PDF viewer
+        // (the old ZapfDingbats '\x34' threw "cannot encode" and killed the whole PDF,
+        // and some viewers have no ZapfDingbats font at all).
+        const w=f.bw, h=f.bh, th=Math.max(0.8, w*0.12);
+        const p1={x:f.x-w*0.30, y:f.y+h*0.02};
+        const p2={x:f.x-w*0.08, y:f.y-h*0.26};
+        const p3={x:f.x+w*0.32, y:f.y+h*0.30};
+        pg.drawLine({start:p1,end:p2,thickness:th,color:BLACK});
+        pg.drawLine({start:p2,end:p3,thickness:th,color:BLACK});
       }
     }
 
@@ -3606,6 +3649,14 @@ async function generatePDF(){
     a.href=url; a.download=name+'_account-opening.pdf';
     document.body.appendChild(a); a.click(); document.body.removeChild(a);
     setTimeout(()=>URL.revokeObjectURL(url),5000);
+
+    // Flip the officer's dashboard row to "complete" (same RPC the Reference
+    // form uses). Fire-and-forget; a failure must not block the customer.
+    if(CFG_SESSION && !S2_ROLE && supa){
+      supa.rpc('mark_form_complete',{p_slug:CFG_SESSION})
+        .then(({error})=>{ if(error) console.warn('mark_form_complete:',error.message); })
+        .catch(()=>{});
+    }
 
     // Update share links on done slide
     const biz=FD.bizName||'your business';
